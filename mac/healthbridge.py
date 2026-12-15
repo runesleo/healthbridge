@@ -6,9 +6,10 @@ Commands:
   init     create the shared secret + config, and write the iOS app's Config.swift / Local.xcconfig
   serve    run the receiver (AES-256-GCM sealed JSON over your home Wi-Fi)
   archive  rebuild the Markdown archive from the daily JSON files
+  export   write a local CSV of daily metrics (optional date bounds; nothing is uploaded)
   context  print a health background in Markdown to paste into any AI chat (baselines, recent changes, unusual days, training)
 """
-import argparse, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time
+import argparse, csv, io, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -347,6 +348,118 @@ def archive():
     return 0
 
 
+# ---------------------------------------------------------------- export (local CSV only; never uploads)
+# Flat daily columns from each day's JSON. Nested arrays (workouts, meals, …) stay out of this row;
+# use --workouts-out for one workout per row. Bounds keep large archives from dumping everything by accident.
+DAY_CSV_FIELDS = (
+    "date", "steps", "active_kcal", "exercise_min", "water_ml", "daylight_min",
+    "heart_rate_avg", "heart_rate_max", "resting_hr_avg", "hrv_sdnn_ms", "walking_hr_avg",
+    "spo2_pct", "resp_rate", "vo2max", "bp_sys", "bp_dia", "weight_kg",
+    "sleep_min", "sleep_start", "sleep_end", "awake_count", "awake_min", "deep_min", "rem_min",
+    "workout_count",
+)
+WORKOUT_CSV_FIELDS = (
+    "date", "type", "type_name", "start", "end", "minutes", "active_kcal", "hr_avg", "hr_max", "km",
+)
+
+
+def _parse_bound(label, value):
+    if value is None:
+        return None
+    if not DATE_RE.fullmatch(value):
+        sys.exit(f"{label} must be YYYY-MM-DD, got {value!r}")
+    return value
+
+
+def _load_days(cfg, since=None, until=None):
+    src = Path(os.path.expanduser(cfg["data_dir"]))
+    days = []
+    for p in sorted(src.glob("*.json")):
+        if not DATE_RE.fullmatch(p.stem):
+            continue
+        if since and p.stem < since:
+            continue
+        if until and p.stem > until:
+            continue
+        try:
+            day = json.loads(p.read_text())
+        except ValueError:
+            continue
+        if not isinstance(day, dict):
+            continue
+        days.append(day)
+    return src, days
+
+
+def _csv_cell(value):
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, (int, float, str)):
+        return value
+    return ""
+
+
+def _workout_type_name(w, lang="en"):
+    name = TYPES.get(w.get("type"))
+    if name:
+        return name[1] if lang == "zh" else name[0]
+    t = w.get("type")
+    return f"#{t}" if isinstance(t, int) else ""
+
+
+def export_csv(out=None, since=None, until=None, workouts_out=None):
+    """Write daily (and optional workout) CSV from local day files. Local disk only."""
+    cfg = load_config() or DEFAULTS
+    since, until = _parse_bound("--since", since), _parse_bound("--until", until)
+    if since and until and since > until:
+        sys.exit("--since must be on or before --until")
+    src, days = _load_days(cfg, since, until)
+    if not days:
+        sys.exit(f"no data in {src}" + (f" for {since or '…'}..{until or '…'}" if since or until else ""))
+    lang = cfg.get("lang", "en") if cfg.get("lang") in TEXT else "en"
+    if not out:
+        out = str(Path(os.path.expanduser(cfg["archive_path"])).with_name("days.csv"))
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=DAY_CSV_FIELDS, extrasaction="ignore", lineterminator="\n")
+    writer.writeheader()
+    for d in days:
+        row = {k: _csv_cell(d.get(k)) for k in DAY_CSV_FIELDS}
+        row["date"] = d.get("date") or ""
+        ws = d.get("workouts") if isinstance(d.get("workouts"), list) else []
+        row["workout_count"] = len(ws)
+        writer.writerow(row)
+    write_private(Path(os.path.expanduser(out)), buf.getvalue())
+    print(f"wrote {out} ({len(days)} days)")
+    if workouts_out:
+        wbuf = io.StringIO()
+        wwriter = csv.DictWriter(wbuf, fieldnames=WORKOUT_CSV_FIELDS, extrasaction="ignore", lineterminator="\n")
+        wwriter.writeheader()
+        n = 0
+        for d in days:
+            date = d.get("date") or ""
+            for w in d.get("workouts") or []:
+                if not isinstance(w, dict):
+                    continue
+                wwriter.writerow({
+                    "date": date,
+                    "type": _csv_cell(w.get("type")),
+                    "type_name": _workout_type_name(w, lang),
+                    "start": _csv_cell(w.get("start")),
+                    "end": _csv_cell(w.get("end")),
+                    "minutes": _csv_cell(w.get("minutes")),
+                    "active_kcal": _csv_cell(w.get("active_kcal")),
+                    "hr_avg": _csv_cell(w.get("hr_avg")),
+                    "hr_max": _csv_cell(w.get("hr_max")),
+                    "km": _csv_cell(w.get("km")),
+                })
+                n += 1
+        write_private(Path(os.path.expanduser(workouts_out)), wbuf.getvalue())
+        print(f"wrote {workouts_out} ({n} workouts)")
+    return 0
+
+
 # ---------------------------------------------------------------- context
 # (key, English label, 中文名, unit, divisor, decimals)
 METRICS = [("resting_hr_avg", "Resting HR", "静息心率", "bpm", 1, 0), ("hrv_sdnn_ms", "HRV (SDNN)", "心率变异性 HRV", "ms", 1, 0),
@@ -509,6 +622,11 @@ def main():
     d = sub.add_parser("doctor"); d.add_argument("--json", action="store_true")
     i = sub.add_parser("init"); i.add_argument("--team", help="Apple Developer Team ID"); i.add_argument("--bundle-id"); i.add_argument("--force", action="store_true", help="rotate the secret")
     sub.add_parser("serve"); sub.add_parser("archive")
+    e = sub.add_parser("export", help="local CSV of daily metrics from the archive (nothing is uploaded)")
+    e.add_argument("--out", help="days CSV path (default: days.csv next to archive.md)")
+    e.add_argument("--since", help="include days on or after this date (YYYY-MM-DD)")
+    e.add_argument("--until", help="include days on or before this date (YYYY-MM-DD)")
+    e.add_argument("--workouts-out", help="also write one row per workout to this CSV")
     c = sub.add_parser("context", help="health background Markdown to paste into an AI chat")
     c.add_argument("--days", type=int, default=90, help="baseline window in days (default 90)")
     c.add_argument("--out", help="write to this file instead of stdout")
@@ -518,6 +636,7 @@ def main():
     if a.cmd == "init": sys.exit(init(a.team, a.bundle_id, a.force))
     if a.cmd == "serve": serve()
     if a.cmd == "archive": sys.exit(archive())
+    if a.cmd == "export": sys.exit(export_csv(a.out, a.since, a.until, a.workouts_out))
     if a.cmd == "context": sys.exit(context(a.days, a.out, a.profile))
 
 
