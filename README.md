@@ -15,6 +15,7 @@ Get your Apple Watch data out of the iPhone and onto your own Mac — every day,
 - **Full history** — one tap backfills everything in Apple Health, back to your first recorded day
 - **Automatic** — iOS wakes the app when the watch syncs a new workout; the Mac stores one JSON file per day
 - **A readable archive** — a Markdown file with yearly and monthly summaries plus a list of every workout (English or Chinese), plus simple local SVG charts (steps and resting heart rate) written beside it
+- **CSV export** — `export` writes a local days CSV (optional date bounds and workouts sheet); nothing is uploaded
 - **Health context for any AI** — `context` prints a one-page Markdown summary (baselines, last 7 days vs baseline, unusual days, long-term yearly trend, training load) to paste into ChatGPT, Claude or any other AI, local or cloud
 - **Private by design** — encrypted on the phone, sent only to your Mac on your home Wi-Fi, no third-party server
 
@@ -24,7 +25,8 @@ Get your Apple Watch data out of the iPhone and onto your own Mac — every day,
 Apple Watch ──sync──▶ iPhone Health ──▶ HealthBridge app ──AES-256-GCM──▶ home Wi-Fi ──▶ Mac receiver
                                                                                          ├─ data/2026-10-22.json …
                                                                                          ├─ archive.md
-                                                                                         └─ charts/ (steps.svg, resting_hr.svg)
+                                                                                         ├─ charts/ (steps.svg, resting_hr.svg)
+                                                                                         └─ days.csv (via `export`)
 ```
 
 Apple does not let anything read watch data over the network. The only door is the Health app on the iPhone, and only an app installed on that phone and approved by you can read it. HealthBridge is that small app, plus a receiver on your Mac.
@@ -83,6 +85,16 @@ python3 mac/healthbridge.py context --days 180 --out ~/health-context.md
 
 Add what the watch can't know — age, conditions, medication, recent lab results, what you're trying to change — to `~/.config/healthbridge/profile.md` (or set `profile_path` in the config); it is included at the top. Nothing is sent anywhere by this command: you decide which AI sees the text.
 
+## Export CSV (local only)
+
+```bash
+python3 mac/healthbridge.py export                                    # -> ~/HealthBridge/days.csv
+python3 mac/healthbridge.py export --since 2026-01-01 --until 2026-03-31
+python3 mac/healthbridge.py export --out ~/HealthBridge/days.csv --workouts-out ~/HealthBridge/workouts.csv
+```
+
+Writes flat daily metrics (and optionally one row per workout) from the local day JSON files. Files are mode 600. Nothing is uploaded.
+
 ## Hook your own analysis
 
 Set `"post_sync_cmd": ["python3", "~/my_health_rules.py"]` in `~/.config/healthbridge/config.json` and the receiver runs it after every successful archive rebuild (timeout 5 min) — e.g. to flag a resting-HR spike or write numbers into your own notes. Restart `serve` after editing the config; the receiver refuses to start if the config is readable by other users.
@@ -121,9 +133,9 @@ Sleep is counted for the night window 18:00 → 12:00, so daytime naps are not i
 ## Roadmap
 
 - [x] Sleep, HRV, VO₂ max, blood oxygen, blood pressure (v0.2)
-- [ ] Optional HTTPS with a pinned self-signed certificate
-- [ ] CSV export of the daily archive
+- [x] CSV export of the daily archive (`export`)
 - [x] Simple charts in the archive (local SVG next to `archive.md`)
+- [ ] Optional HTTPS with a pinned self-signed certificate
 
 ## About the author
 

@@ -6,6 +6,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ### Added
 - Simple local charts beside the archive: `archive` writes `charts/steps.svg` and `charts/resting_hr.svg` from daily JSON (stdlib SVG only; nothing uploaded) and embeds them in `archive.md`
+- `export` command: local CSV of daily archive metrics (`--since` / `--until` bounds, optional `--workouts-out`); mode 600, nothing uploaded
 - Daily routine in each day's file: `sleep_start` / `sleep_end` (fell asleep, woke up), `awake_count` / `awake_min` (awake stretches in the night), `water_ml`, `daylight_min` (time in daylight) and `moods` (Health → State of Mind, iOS 18+)
 - **Today** screen: one tap for a glass of water, a meal, a mood or a check-in (woke up, meds, outside, exercise, bed); swipe to undo. Water and mood are saved to Apple Health; meals, check-ins and notes ride along with the day's sync
 - **Quick log**: type or dictate one line ("had lunch, noodles", "喝了两杯水"); water, meals and check-ins in it are logged and the line is kept as a note. Also as Shortcuts/Siri actions, with **Log a glass of water**
