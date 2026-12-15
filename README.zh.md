@@ -14,7 +14,8 @@
 - **每日作息**：每天的文件里有入睡和起床时间、夜里醒来、喝水、日照时长和心情（「心理状态」，iOS 18+）；手机上的「今天」页和 **Apple Watch** 口述记录，点一下或说一句就能记喝水、吃饭、心情和打卡
 - **完整历史**：点一下就把「健康」里所有历史补传过来，一直回到你有记录的第一天
 - **不用管它**：手表同步了新训练，iOS 会在后台叫醒 App 自动发；Mac 按天存成 JSON
-- **一份能直接看的档案**：Markdown 文件，按年、按月汇总，外加每次训练的明细，中英文可选
+- **一份能直接看的档案**：Markdown 文件，按年、按月汇总，外加每次训练的明细，中英文可选；旁边还有本机 SVG 简单图表（步数、静息心率）
+- **CSV 导出**：`export` 在本机写出日指标 CSV（可选日期范围和训练明细）；不会上传
 - **给任何 AI 的健康背景**：`context` 输出一页 Markdown（各项基线、近 7 天 vs 基线、异常日、逐年长期趋势、训练量），贴给 ChatGPT、Claude、DeepSeek 或本地模型都行
 - **隐私优先**：手机上先加密，只发到家里 Wi-Fi 下你自己的 Mac，不经过任何第三方服务器
 
@@ -23,7 +24,9 @@
 ```text
 Apple Watch ──同步──▶ iPhone「健康」──▶ HealthBridge App ──AES-256-GCM──▶ 家里 Wi-Fi ──▶ Mac 接收端
                                                                                         ├─ data/2026-10-22.json …
-                                                                                        └─ archive.md
+                                                                                        ├─ archive.md
+                                                                                        ├─ charts/（steps.svg、resting_hr.svg）
+                                                                                        └─ days.csv（`export`）
 ```
 
 苹果不允许任何东西通过网络直接读手表数据。唯一的出口是 iPhone 上的「健康」，而且只有装在这台手机上、你授权过的 App 能读。HealthBridge 就是这个小 App，再加上 Mac 上的一个接收端。
@@ -82,6 +85,16 @@ python3 mac/healthbridge.py context --days 180 --out ~/health-context.md
 
 手表不知道的信息——年龄、病史、用药、最近的化验结果、你想改善什么——写进 `~/.config/healthbridge/profile.md`（或在配置里设 `profile_path`），会放在最前面。这个命令不往任何地方发数据，给哪个 AI 看由你决定。
 
+## 导出 CSV（仅本机）
+
+```bash
+python3 mac/healthbridge.py export                                    # -> ~/HealthBridge/days.csv
+python3 mac/healthbridge.py export --since 2026-01-01 --until 2026-03-31
+python3 mac/healthbridge.py export --out ~/HealthBridge/days.csv --workouts-out ~/HealthBridge/workouts.csv
+```
+
+从本机日 JSON 写出扁平日指标（可选再写一份训练明细）。文件权限 600。不会上传任何数据。
+
 ## 接上你自己的分析
 
 在 `~/.config/healthbridge/config.json` 里加 `"post_sync_cmd": ["python3", "~/my_health_rules.py"]`，接收端每次成功更新档案后就会跑它（超时 5 分钟），比如提醒静息心率异常升高，或把数据写进你自己的笔记。改完配置要重启 `serve`；配置文件如果别的用户也能读写，接收端会拒绝启动。
@@ -120,8 +133,9 @@ python3 mac/healthbridge.py context --days 180 --out ~/health-context.md
 ## 路线图
 
 - [x] 睡眠、HRV、最大摄氧量、血氧、血压（v0.2）
+- [x] 日档案 CSV 导出（`export`）
+- [x] 档案里的简单图表（本机 SVG，写在 `archive.md` 旁）
 - [ ] 可选 HTTPS（自签证书 + 固定指纹）
-- [ ] 档案里加 CSV 导出和简单图表
 
 ## 关于作者
 
