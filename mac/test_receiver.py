@@ -135,6 +135,33 @@ c = json.loads(cfgp.read_text())
 check("init --force keeps port/bind/data_dir/post_sync_cmd", c.get("port") == port and c.get("bind") == "127.0.0.1"
       and c.get("data_dir") == str(data) and c.get("post_sync_cmd") == ["true"])
 check("init --force rotates secret", c.get("secret") and c.get("secret") != SECRET)
+
+# Simple charts: local SVG beside the archive (no network). Seed known days, then rebuild archive.
+for date, steps, rhr in (("2026-11-01", 6000, 54), ("2026-11-02", 7500, 56), ("2026-11-03", 8200, 55)):
+    (data / f"{date}.json").write_text(json.dumps({"date": date, "steps": steps, "resting_hr_avg": rhr, "workouts": []}))
+r = subprocess.run([sys.executable, str(tmp / "mac/healthbridge.py"), "archive"], env=env, capture_output=True, text=True)
+check("archive exits 0", r.returncode == 0)
+steps_svg = tmp / "charts" / "steps.svg"
+rhr_svg = tmp / "charts" / "resting_hr.svg"
+archive_md = tmp / "archive.md"
+check("archive writes charts/steps.svg mode 600", steps_svg.exists() and (steps_svg.stat().st_mode & 0o777) == 0o600)
+check("archive writes charts/resting_hr.svg mode 600", rhr_svg.exists() and (rhr_svg.stat().st_mode & 0o777) == 0o600)
+steps_txt = steps_svg.read_text()
+rhr_txt = rhr_svg.read_text()
+check("steps chart is local SVG polyline",
+      steps_txt.lstrip().startswith("<svg") and "polyline" in steps_txt
+      and "https://" not in steps_txt and "http://" not in steps_txt.replace('xmlns="http://www.w3.org/2000/svg"', ""))
+check("resting HR chart plots bpm series", "polyline" in rhr_txt and "2026-11-01" in rhr_txt)
+check("archive.md embeds local chart paths", "charts/steps.svg" in archive_md.read_text() and "charts/resting_hr.svg" in archive_md.read_text())
+# Empty resting-HR series still writes a localized placeholder SVG (no crash).
+(data / "2026-11-04.json").write_text(json.dumps({"date": "2026-11-04", "steps": 100, "workouts": []}))
+for p in data.glob("*.json"):
+    if p.stem != "2026-11-04":
+        p.unlink()
+r = subprocess.run([sys.executable, str(tmp / "mac/healthbridge.py"), "archive"], env=env, capture_output=True, text=True)
+check("archive with missing resting HR still exits 0", r.returncode == 0)
+check("empty resting HR chart is still SVG", (tmp / "charts" / "resting_hr.svg").read_text().lstrip().startswith("<svg"))
+
 shutil.rmtree(tmp, ignore_errors=True)
 print(f"{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

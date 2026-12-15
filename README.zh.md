@@ -14,7 +14,7 @@
 - **每日作息**：每天的文件里有入睡和起床时间、夜里醒来、喝水、日照时长和心情（「心理状态」，iOS 18+）；手机上的「今天」页和 **Apple Watch** 口述记录，点一下或说一句就能记喝水、吃饭、心情和打卡
 - **完整历史**：点一下就把「健康」里所有历史补传过来，一直回到你有记录的第一天
 - **不用管它**：手表同步了新训练，iOS 会在后台叫醒 App 自动发；Mac 按天存成 JSON
-- **一份能直接看的档案**：Markdown 文件，按年、按月汇总，外加每次训练的明细，中英文可选
+- **一份能直接看的档案**：Markdown 文件，按年、按月汇总，外加每次训练的明细，中英文可选；旁边还有本机 SVG 简单图表（步数、静息心率）
 - **给任何 AI 的健康背景**：`context` 输出一页 Markdown（各项基线、近 7 天 vs 基线、异常日、逐年长期趋势、训练量），贴给 ChatGPT、Claude、DeepSeek 或本地模型都行
 - **隐私优先**：手机上先加密，只发到家里 Wi-Fi 下你自己的 Mac，不经过任何第三方服务器
 
@@ -23,7 +23,8 @@
 ```text
 Apple Watch ──同步──▶ iPhone「健康」──▶ HealthBridge App ──AES-256-GCM──▶ 家里 Wi-Fi ──▶ Mac 接收端
                                                                                         ├─ data/2026-10-22.json …
-                                                                                        └─ archive.md
+                                                                                        ├─ archive.md
+                                                                                        └─ charts/（steps.svg、resting_hr.svg）
 ```
 
 苹果不允许任何东西通过网络直接读手表数据。唯一的出口是 iPhone 上的「健康」，而且只有装在这台手机上、你授权过的 App 能读。HealthBridge 就是这个小 App，再加上 Mac 上的一个接收端。
@@ -121,7 +122,8 @@ python3 mac/healthbridge.py context --days 180 --out ~/health-context.md
 
 - [x] 睡眠、HRV、最大摄氧量、血氧、血压（v0.2）
 - [ ] 可选 HTTPS（自签证书 + 固定指纹）
-- [ ] 档案里加 CSV 导出和简单图表
+- [ ] 日档案 CSV 导出
+- [x] 档案里的简单图表（本机 SVG，写在 `archive.md` 旁）
 
 ## 关于作者
 

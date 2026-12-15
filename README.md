@@ -14,7 +14,7 @@ Get your Apple Watch data out of the iPhone and onto your own Mac — every day,
 - **Daily routine** — bedtime, wake time, night wake-ups, water, time in daylight and mood (State of Mind, iOS 18+) in each day's file; a **Today** screen and an **Apple Watch** voice note log water, meals, mood and check-ins with one tap or one sentence
 - **Full history** — one tap backfills everything in Apple Health, back to your first recorded day
 - **Automatic** — iOS wakes the app when the watch syncs a new workout; the Mac stores one JSON file per day
-- **A readable archive** — a Markdown file with yearly and monthly summaries plus a list of every workout (English or Chinese)
+- **A readable archive** — a Markdown file with yearly and monthly summaries plus a list of every workout (English or Chinese), plus simple local SVG charts (steps and resting heart rate) written beside it
 - **Health context for any AI** — `context` prints a one-page Markdown summary (baselines, last 7 days vs baseline, unusual days, long-term yearly trend, training load) to paste into ChatGPT, Claude or any other AI, local or cloud
 - **Private by design** — encrypted on the phone, sent only to your Mac on your home Wi-Fi, no third-party server
 
@@ -23,7 +23,8 @@ Get your Apple Watch data out of the iPhone and onto your own Mac — every day,
 ```text
 Apple Watch ──sync──▶ iPhone Health ──▶ HealthBridge app ──AES-256-GCM──▶ home Wi-Fi ──▶ Mac receiver
                                                                                          ├─ data/2026-10-22.json …
-                                                                                         └─ archive.md
+                                                                                         ├─ archive.md
+                                                                                         └─ charts/ (steps.svg, resting_hr.svg)
 ```
 
 Apple does not let anything read watch data over the network. The only door is the Health app on the iPhone, and only an app installed on that phone and approved by you can read it. HealthBridge is that small app, plus a receiver on your Mac.
@@ -121,7 +122,8 @@ Sleep is counted for the night window 18:00 → 12:00, so daytime naps are not i
 
 - [x] Sleep, HRV, VO₂ max, blood oxygen, blood pressure (v0.2)
 - [ ] Optional HTTPS with a pinned self-signed certificate
-- [ ] CSV export and simple charts in the archive
+- [ ] CSV export of the daily archive
+- [x] Simple charts in the archive (local SVG next to `archive.md`)
 
 ## About the author
 
