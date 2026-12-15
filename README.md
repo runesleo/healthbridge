@@ -119,9 +119,30 @@ Sleep is counted for the night window 18:00 → 12:00, so daytime naps are not i
 
 ## Roadmap
 
+Let people decide what enters their own archive and compare trends on the Mac with notes from the same day.
+
+### Now
+
+- [ ] Check automatic receipt after reconnecting the original device. Deduplicate by receipt date and distinguish success, empty batches and interruptions over seven full calendar days.
+- [ ] Check chart markers, optional note text, export controls and the selected range with synthetic records. Use only consented samples on devices.
+
+Verify the same revision against these checks. Where a candidate already exists, test it before starting another implementation.
+
+### Next
+
+Verify installation, pairing and offline recovery. Check that exports and charts describe the same records.
+
+### Later
+
+Address observed problems for existing users before adding new record types.
+
+### Previous milestones and proposals
+
+Unscheduled ideas below need evidence of demand.
+
 - [x] Sleep, HRV, VO₂ max, blood oxygen, blood pressure (v0.2)
-- [ ] Optional HTTPS with a pinned self-signed certificate
-- [ ] CSV export and simple charts in the archive
+- Optional HTTPS with a pinned self-signed certificate
+- CSV export and simple charts in the archive
 
 ## About the author
 
