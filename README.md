@@ -119,6 +119,8 @@ Sleep is counted for the night window 18:00 → 12:00, so daytime naps are not i
 
 ## Roadmap
 
+Distinguish empty batches, interruptions and successful transfers for seven calendar days before aligning notes with same-day trends. Keep long-term archives exportable and let users choose what enters them.
+
 Let people decide what enters their own archive and compare trends on the Mac with notes from the same day.
 
 ### Now
