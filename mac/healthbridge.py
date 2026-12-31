@@ -513,7 +513,15 @@ def main():
     c.add_argument("--days", type=int, default=90, help="baseline window in days (default 90)")
     c.add_argument("--out", help="write to this file instead of stdout")
     c.add_argument("--profile", help="your self-written notes to include (default: profile.md next to the config)")
+    if Path(__file__).with_name("agent_layer.py").is_file():  # standalone receiver copies still work
+        if __package__:
+            from . import agent_layer
+        else:
+            import agent_layer
+        agent_layer.add_commands(sub)
     a = ap.parse_args()
+    if hasattr(a, "operation"):
+        sys.exit(agent_layer.run(a, ap))
     if a.cmd == "doctor": sys.exit(doctor(a.json))
     if a.cmd == "init": sys.exit(init(a.team, a.bundle_id, a.force))
     if a.cmd == "serve": serve()

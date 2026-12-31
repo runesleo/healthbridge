@@ -82,6 +82,20 @@ python3 mac/healthbridge.py context --days 180 --out ~/health-context.md
 
 手表不知道的信息——年龄、病史、用药、最近的化验结果、你想改善什么——写进 `~/.config/healthbridge/profile.md`（或在配置里设 `profile_path`），会放在最前面。这个命令不往任何地方发数据，给哪个 AI 看由你决定。
 
+## AI-Native Agent 接口（CLI 与 MCP）
+
+在仓库根目录运行，只需 Python 3.9+ 标准库。前四条命令输出 JSON，最后一条启动只读的 stdio MCP 服务，供 Agent 调用。
+
+```bash
+python3 mac/healthbridge.py sync-status --gap-hours 36
+python3 mac/healthbridge.py summary --days 30
+python3 mac/healthbridge.py checkin-context --days 7
+python3 mac/healthbridge.py data-doctor --strict
+python3 mac/healthbridge.py mcp
+```
+
+可加 `--data-dir ~/HealthBridge/data` 指定接收目录。缺少同步时间或距上次同步超过 36 小时会触发提醒。看均值前先核对缺失天数，当天的步数、活动消耗和锻炼时长不计入均值。结果含个人指标和日志条数，只与可信客户端分享，仅用于核对记录，不提供诊断或治疗建议。工具名和参数见 [SKILL.md](SKILL.md)。
+
 ## 接上你自己的分析
 
 在 `~/.config/healthbridge/config.json` 里加 `"post_sync_cmd": ["python3", "~/my_health_rules.py"]`，接收端每次成功更新档案后就会跑它（超时 5 分钟），比如提醒静息心率异常升高，或把数据写进你自己的笔记。改完配置要重启 `serve`；配置文件如果别的用户也能读写，接收端会拒绝启动。

@@ -82,6 +82,20 @@ python3 mac/healthbridge.py context --days 180 --out ~/health-context.md
 
 Add what the watch can't know — age, conditions, medication, recent lab results, what you're trying to change — to `~/.config/healthbridge/profile.md` (or set `profile_path` in the config); it is included at the top. Nothing is sent anywhere by this command: you decide which AI sees the text.
 
+## AI-Native Agent Interface (CLI & MCP)
+
+Run from the repository root with Python 3.9+ (standard library only). The first four commands print JSON. The last starts a read-only stdio MCP server for your agent.
+
+```bash
+python3 mac/healthbridge.py sync-status --gap-hours 36
+python3 mac/healthbridge.py summary --days 30
+python3 mac/healthbridge.py checkin-context --days 7
+python3 mac/healthbridge.py data-doctor --strict
+python3 mac/healthbridge.py mcp
+```
+
+Use `--data-dir ~/HealthBridge/data` to select the receiver folder explicitly. A missing sync timestamp or a gap over 36 hours triggers an alert. Check coverage before interpreting averages. Today's activity totals are excluded. Results contain private metrics and log counts. Share only with trusted clients and use for factual check-ins only, without diagnosis or treatment advice. See [SKILL.md](SKILL.md) for tool names and options.
+
 ## Hook your own analysis
 
 Set `"post_sync_cmd": ["python3", "~/my_health_rules.py"]` in `~/.config/healthbridge/config.json` and the receiver runs it after every successful archive rebuild (timeout 5 min) — e.g. to flag a resting-HR spike or write numbers into your own notes. Restart `serve` after editing the config; the receiver refuses to start if the config is readable by other users.
