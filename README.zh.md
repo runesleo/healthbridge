@@ -71,6 +71,10 @@ python3 mac/healthbridge.py doctor          # 或加 --json
 
 ## 定时同步
 
+iPhone 收到 Mac 的有效确认后，Wi-Fi 恢复时会自动补传。如果 Mac 仍连不上，联网期间会再分别等待 5、30 和 120 秒重试。iOS 可能挂起应用，网络变化本身不能保证唤醒应用。
+
+在 Mac 运行 `python3 mac/healthbridge.py doctor --json`。`receipts.full_days` 按 Mac 本地接收日列出截至昨天的七个完整自然日，今天单列在 `receipts.today`。同日只算一次，状态依次优先取 `success`（已写入数据）、`empty`（没有指标或记录）、`interrupted`（已验证的传输中断）、`no_record`（无记录）。`outcomes` 保留当天出现过的各类结果，`reconnect` 列出其中由自动重连产生的结果。未到达 Mac 或无法验证来源的尝试不计入。
+
 新训练后 iOS 会叫醒 App，但时间由系统定，而且那一刻 Mac 得连得上。想要固定时间同步，用「快捷指令」：**自动化 → 新建 → 特定时间**（比如 08:00 和 22:30）和/或 **无线局域网 → 家里的网络**，操作选 **HealthBridge → Sync health data**，设为「立即运行」。每次都会把上次成功之后的每一天重发一遍，漏一次会自动补上。手机锁屏时读不到健康数据，这种情况会跳过，解锁后再同步。
 
 ## 让 AI 帮你看健康数据

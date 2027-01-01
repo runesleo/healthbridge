@@ -71,6 +71,10 @@ python3 mac/healthbridge.py doctor          # or --json
 
 ## Scheduled sync
 
+After a verified reply from your Mac, the iPhone retries automatically when Wi-Fi returns. If the Mac is still unreachable, it retries after 5, 30 and 120 seconds while online. iOS can suspend the app, so a network change alone cannot guarantee a background sync.
+
+Run `python3 mac/healthbridge.py doctor --json` on the Mac. `receipts.full_days` lists the seven complete local calendar days ending yesterday. `receipts.today` is separate. The daily status is the first applicable result in this order, `success` (new data saved), `empty` (no measurements or entries), `interrupted` (verified transfer interrupted), or `no_record`. `outcomes` keeps all results seen that day and `reconnect` lists those from automatic retries. Attempts that never reach the Mac or cannot be authenticated leave no record.
+
 iOS wakes the app after new workouts, but only on its own schedule, and the Mac has to be reachable at that moment. For a fixed schedule, use the Shortcuts app: **Automation → New → Time of Day** (say 08:00 and 22:30) and/or **Wi-Fi → your home network**, action **HealthBridge → Sync health data**, set to *Run Immediately*. Each run resends every day since the last accepted sync, so a missed one fills itself in. Health data can't be read while the phone is locked; such runs are skipped and retried on unlock.
 
 ## Ask an AI about your health

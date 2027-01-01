@@ -3,6 +3,7 @@ import UIKit
 import HealthKit
 import BackgroundTasks
 import CryptoKit
+import Network
 
 final class Sync: @unchecked Sendable {
     static let shared = Sync()
@@ -10,6 +11,8 @@ final class Sync: @unchecked Sendable {
     static var defaultEndpoint: String { Config.endpoint }
     let store = HKHealthStore()
     private var observersStarted = false
+    private let wifi = NWPathMonitor(requiredInterfaceType: .wifi)
+    private let reconnect = Reconnect { await Sync.shared.syncOnReconnect() }
     private let jobLock = NSLock()
     private var syncJob: Task<(String, String), Never>?
     private var backfillJob: Task<String, Never>?
@@ -153,6 +156,11 @@ final class Sync: @unchecked Sendable {
     func startObservers() {
         guard !observersStarted else { return }
         observersStarted = true
+        wifi.pathUpdateHandler = { [weak self] path in
+            let connected = path.status == .satisfied
+            Task { await self?.reconnect.wifiChanged(connected) }
+        }
+        wifi.start(queue: DispatchQueue(label: "HealthBridge.wifi"))
         for t in [HKObjectType.workoutType(), HKQuantityType(.activeEnergyBurned)] as [HKSampleType] {
             let q = HKObserverQuery(sampleType: t, predicate: nil) { _, done, _ in
                 Task { await self.run(reason: "observer"); done() }
@@ -314,13 +322,34 @@ final class Sync: @unchecked Sendable {
         let days: [[String: Any]]
         do { days = try await readDays(from: back, to: end, now: now) } catch { return (Sync.readFailure(error), false) }
         let r = await send(days: days, reason: "backfill")
-        return (r.status, r.ok)
+        return (r.status, r.delivery == .success || r.delivery == .empty)
     }
 
     /// Last time the Mac accepted a sync; the next run resends every day since then, so a failed send heals itself.
     static var lastOK: Date? {
         get { UserDefaults.standard.object(forKey: "lastOK") as? Date }
         set { UserDefaults.standard.set(newValue, forKey: "lastOK") }
+    }
+
+    private static var endpoint: String {
+        let saved = UserDefaults.standard.string(forKey: "endpoint")?.trimmingCharacters(in: .whitespaces) ?? ""
+        return saved.isEmpty ? defaultEndpoint : saved
+    }
+
+    private static func paired(_ address: String) -> Bool {
+        if let confirmed = UserDefaults.standard.string(forKey: "confirmedEndpoint") { return confirmed == address }
+        return lastOK != nil && address == defaultEndpoint  // upgrades from before we saved the address
+    }
+
+    private func syncOnReconnect() async {
+        guard Sync.paired(Sync.endpoint) else { return }
+        // Joining a send that started offline could swallow the only reconnect event.
+        let last = Sync.lastOK
+        let (running, history) = jobLock.withLock { (syncJob, backfillJob) }
+        _ = await running?.value
+        _ = await history?.value
+        guard Sync.lastOK == last, !Task.isCancelled else { return }
+        await run(reason: "reconnect")
     }
 
     /// Days to resend: at least 2, back to the day of the last accepted sync, at most 60.
@@ -358,53 +387,71 @@ final class Sync: @unchecked Sendable {
         let days: [[String: Any]]
         do { days = try await readDays(from: back, to: 0, now: now) } catch { return (Sync.readFailure(error), "") }
         let r = await send(days: days, reason: reason)
-        if r.ok { Sync.lastOK = now }
+        // A quick log only sends today. It must not skip the offline gap on reconnect.
+        if r.delivery == .success && daysBack == nil { Sync.lastOK = now }
+        let retry = r.delivery == .unreachable && !Task.isCancelled && Sync.paired(Sync.endpoint)
+        if daysBack == nil || retry { await reconnect.finished(transportError: retry) }
         UserDefaults.standard.set(r.status, forKey: "lastStatus")
         return (r.status, r.json)
     }
 
-    struct SendResult { let status: String; let json: String; var ok = false }
+    enum Delivery { case success, empty, unreachable, failed }
+    struct SendResult { let status: String; let json: String; var delivery: Delivery = .failed }
 
     func send(days: [[String: Any]], reason: String) async -> SendResult {
         let sentAt = Int(Date().timeIntervalSince1970)
         let body: [String: Any] = ["source": "HealthBridge", "reason": reason, "sent_at": sentAt, "days": days]
         guard let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .prettyPrinted]) else { return SendResult(status: L("Encoding failed", "编码失败"), json: "") }
         let text = String(data: data, encoding: .utf8) ?? ""
-        let saved = UserDefaults.standard.string(forKey: "endpoint")?.trimmingCharacters(in: .whitespaces) ?? ""
-        guard let url = URL(string: saved.isEmpty ? Sync.defaultEndpoint : saved), url.host != nil else { return SendResult(status: L("Invalid receiver address", "接收地址无效"), json: text) }
+        let address = Sync.endpoint
+        guard let url = URL(string: address), url.host != nil, reason != "reconnect" || Sync.paired(address) else {
+            return SendResult(status: L("Invalid or unconfirmed receiver address", "接收地址无效或未确认"), json: text)
+        }
         let secret = Config.secret
         let key = SymmetricKey(data: SHA256.hash(data: Data(secret.utf8)))
         guard let sealed = try? AES.GCM.seal(data, using: key).combined else { return SendResult(status: L("Encryption failed", "加密失败"), json: text) }
+        // Authenticate the start separately so the Mac can recognize a truncated upload.
+        let aad = Data("HealthBridge:start:\(sealed.count)".utf8)
+        let start = try? JSONSerialization.data(withJSONObject: ["sent_at": sentAt, "reason": reason])
+        let marker = start.flatMap { try? AES.GCM.seal($0, using: key, authenticating: aad).combined }
         var urls = [url]
-        if let ip = Config.fallbackHost, let fb = URL(string: "http://\(ip):\(Config.port)/health"), fb != url { urls.append(fb) }
+        if reason != "reconnect" || address == Sync.defaultEndpoint,
+           let ip = Config.fallbackHost, let fb = URL(string: "http://\(ip):\(Config.port)/health"), fb != url {
+            urls.append(fb)
+        }
         var lastError = ""
         for u in urls {
             var req = URLRequest(url: u); req.httpMethod = "POST"; req.httpBody = sealed
             req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type"); req.timeoutInterval = 10
+            req.setValue(marker?.base64EncodedString(), forHTTPHeaderField: "X-HealthBridge-Start")
             do {
                 let (reply, resp) = try await URLSession.shared.data(for: req)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 if code == 200 {
                     // Only the receiver holding the secret can produce this ack; any other 200 is not a delivery.
-                    guard Sync.ackMatches(reply, sentAt: sentAt, key: key) else {
+                    guard let ack = Sync.confirmation(reply, sentAt: sentAt, key: key) else {
                         return SendResult(status: L("Unconfirmed answer from ", "回复无法确认，来自 ") + (u.host ?? "")
                             + L(" (not your receiver, or it runs an older HealthBridge)", "（不是你的接收端，或 Mac 端版本过旧）"), json: text)
                     }
-                    return SendResult(status: L("Sent ", "已发送 ") + "\(Date().formatted(date: .omitted, time: .shortened)) (\(u.host ?? ""))", json: text, ok: true)
+                    // A fallback reply confirms the configured Mac, never an edited address.
+                    UserDefaults.standard.set(u == url ? address : Sync.defaultEndpoint, forKey: "confirmedEndpoint")
+                    if ack == .empty {
+                        return SendResult(status: L("Empty batch received", "接收端收到空批"), json: text, delivery: .empty)
+                    }
+                    return SendResult(status: L("Sent ", "已发送 ") + "\(Date().formatted(date: .omitted, time: .shortened)) (\(u.host ?? ""))", json: text, delivery: .success)
                 }
                 return SendResult(status: L("Mac answered ", "Mac 返回 ") + "\(code) (\(u.host ?? ""))", json: text)  // got an answer: never retry elsewhere
             } catch { lastError = L("Send failed ", "发送失败 ") + "(\(u.host ?? "")): \(error.localizedDescription)" }
         }
-        return SendResult(status: lastError, json: text)
+        return SendResult(status: lastError, json: text, delivery: .unreachable)
     }
 
-    /// The receiver answers with AES-GCM(nonce‖ciphertext‖tag) of {"ack": sent_at}.
-    static func ackMatches(_ reply: Data, sentAt: Int, key: SymmetricKey) -> Bool {
+    static func confirmation(_ reply: Data, sentAt: Int, key: SymmetricKey) -> Delivery? {
         guard let box = try? AES.GCM.SealedBox(combined: reply),
               let plain = try? AES.GCM.open(box, using: key),
               let obj = try? JSONSerialization.jsonObject(with: plain) as? [String: Any],
-              let ack = obj["ack"] as? Int else { return false }
-        return ack == sentAt
+              let ack = obj["ack"] as? Int, ack == sentAt else { return nil }
+        return obj["empty"] as? Bool == true ? .empty : .success
     }
 }
 

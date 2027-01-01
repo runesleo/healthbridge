@@ -45,6 +45,50 @@ def load_config():
     return cfg
 
 
+# Receipt dates are local to the Mac. Keep this out of the archive's *.json glob.
+RECEIPTS = ".sync-receipts"
+OUTCOMES = ("success", "empty", "interrupted")  # daily precedence, retaining mixed outcomes
+
+
+def receipt_dates(today=None):
+    from datetime import date, timedelta
+    today = today or date.today()
+    return [(today - timedelta(days=i)).isoformat() for i in range(7, -1, -1)]
+
+
+def read_receipts(folder):
+    try:
+        rows = json.loads((folder / RECEIPTS).read_text())
+    except FileNotFoundError:
+        return {}
+    if not isinstance(rows, dict) or not all(isinstance(row, dict) for row in rows.values()):
+        raise ValueError("invalid receipt history")
+    return rows
+
+
+def record_receipt(folder, dates, outcome, reconnect):
+    """Under the day-file lock. Each outcome remembers whether it occurred on reconnect."""
+    rows = read_receipts(folder)
+    row = rows.setdefault(dates[-1], {})
+    if outcome in row and (row[outcome] or not reconnect):
+        return
+    row[outcome] = reconnect
+    write_private(folder / RECEIPTS, json.dumps({k: v for k, v in rows.items() if k >= dates[0]}))
+
+
+def receipt_report(folder, today=None):
+    rows = read_receipts(folder)
+    dates = receipt_dates(today)
+
+    def day(key):
+        row = rows.get(key, {})
+        seen = [s for s in OUTCOMES if s in row]
+        return {"date": key, "status": seen[0] if seen else "no_record", "outcomes": seen,
+                "reconnect": [s for s in seen if row[s]]}
+
+    return {"full_days": [day(k) for k in dates[:-1]], "today": day(dates[-1])}
+
+
 # ---------------------------------------------------------------- doctor
 def doctor(as_json=False):
     checks = []
@@ -71,13 +115,23 @@ def doctor(as_json=False):
     data_dir = Path(os.path.expanduser((cfg or DEFAULTS)["data_dir"]))
     n = len(list(data_dir.glob("*.json"))) if data_dir.exists() else 0
     add(f"received days in {data_dir}", n > 0, "user", "open HealthBridge on the iPhone and tap Sync now")
+    try:
+        receipts = receipt_report(data_dir)
+    except (OSError, ValueError):
+        receipts = None
+        add("receiver history", False, "user", f"check {data_dir / RECEIPTS}", status="ERROR")
     ready = all(c["status"] == "OK" for c in checks)
     if as_json:
-        print(json.dumps({"ready": ready, "days_received": n, "checks": checks}, indent=2))
+        print(json.dumps({"ready": ready, "days_received": n, "receipts": receipts, "checks": checks}, indent=2))
     else:
         for c in checks:
             tail = f"  -> {c['fix_by']}: {c['next']}" if c["status"] != "OK" else ""
             print(f"{c['status']:8} {c['check']}{tail}")
+        if receipts:
+            print("Mac receipts (7 complete local days, then today):")
+            for day in [*receipts["full_days"], receipts["today"]]:
+                results = [s + (" (reconnect)" if s in day["reconnect"] else "") for s in day["outcomes"]]
+                print(f"  {day['date']}  {', '.join(results) or day['status']}")
         print("READY" if ready else "NOT READY")
     return 0 if ready else 1
 
@@ -133,8 +187,8 @@ def init(team=None, bundle_id=None, force=False):
 # ---------------------------------------------------------------- serve
 def serve():
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    import hashlib, threading
-    from datetime import datetime
+    import base64, hashlib, threading
+    from datetime import date, datetime
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     cfg = load_config()
     if not cfg or not cfg.get("secret"):
@@ -144,7 +198,8 @@ def serve():
     write_lock = threading.Lock()  # concurrent syncs must not interleave the read-compare-write of a day file
 
     def has_metrics(day):
-        return bool(day.get("workouts")) or any(k not in ("date", "generated_at", "workouts", "_sent_at") for k in day)
+        return any(k not in ("date", "generated_at", "_sent_at") and v not in (None, [], {}, "")
+                   for k, v in day.items())  # a numeric zero is a measurement
 
     def when(e):  # an entry's moment; the phone writes times in its current zone, so compare instants, not text
         t = str(e.get("time", ""))
@@ -188,17 +243,47 @@ def serve():
                 return self.send_error(400)
             if length > MAX_BODY:
                 return self.send_error(413)
-            raw = self.rfile.read(length)
             try:
-                body = json.loads(AESGCM(key).decrypt(raw[:12], raw[12:], None))
+                raw = self.rfile.read(length)
+            except (socket.timeout, ConnectionError):
+                raw = b""
+            truncated = len(raw) != length
+            try:
+                # A partial ciphertext cannot authenticate its sender. Only count an interrupted
+                # upload with a separate, fresh sealed start marker, never an arbitrary disconnect.
+                aad = None
+                if truncated:
+                    raw = base64.b64decode(self.headers.get("X-HealthBridge-Start", ""), validate=True)
+                    aad = f"HealthBridge:start:{length}".encode()
+                body = json.loads(AESGCM(key).decrypt(raw[:12], raw[12:], aad))
                 sent_at = int(body.get("sent_at", 0))
             except Exception:
                 return self.send_error(401)
             if abs(time.time() - sent_at) > FRESH_SECONDS:
                 return self.send_error(401)
-            days = body.get("days", [])
+            dates = receipt_dates()
+
+            def receipt(outcome):
+                try:
+                    with write_lock:
+                        record_receipt(out, dates, outcome, body.get("reason") == "reconnect")
+                except (OSError, ValueError) as e:
+                    sys.stderr.write(f"receipt history failed: {e}\n")
+
+            if truncated:
+                receipt("interrupted")
+                return self.send_error(400)
+            days = body.get("days")
             if not isinstance(days, list) or not all(isinstance(d, dict) and DATE_RE.fullmatch(str(d.get("date", ""))) for d in days):
                 return self.send_error(400)  # validate everything before writing anything
+            try:
+                for day in days:
+                    date.fromisoformat(day["date"])
+            except ValueError:
+                return self.send_error(400)
+            # Metadata-only days cannot replace data or create a successful receipt.
+            days = [d for d in days if has_metrics(d)]
+            wrote = False
             try:
                 with write_lock:
                     for day in days:
@@ -210,25 +295,30 @@ def serve():
                         if old is not None:
                             if old.get("_sent_at", 0) >= sent_at:
                                 continue  # replay or older payload: keep the newer data
-                            if not has_metrics(day) and has_metrics(old):
-                                sys.stderr.write(f"kept {day['date']}: incoming day is empty\n")
-                                continue  # an empty read must never erase a recorded day
                             day, kept = keep_logged(day, old, sent_at)
                             if kept:
                                 sys.stderr.write(f"kept {kept} logged entries on {day['date']} the phone no longer has\n")
                         write_private(path, json.dumps({**day, "_sent_at": sent_at}, ensure_ascii=False, indent=2))
+                        wrote = True
             except Exception as e:
+                receipt("interrupted")
                 sys.stderr.write(f"write failed: {e}\n")
                 return self.send_error(500)
+            if wrote or not days:  # acknowledge replays without crediting a new receipt day
+                receipt("success" if wrote else "empty")
             # sealed ack: the phone only counts a sync as delivered when this decrypts to its own sent_at,
             # so another service answering 200 on this address can't make it skip days
             nonce = os.urandom(12)
-            ack = nonce + AESGCM(key).encrypt(nonce, json.dumps({"ack": sent_at}).encode(), None)
+            ack = nonce + AESGCM(key).encrypt(nonce, json.dumps({"ack": sent_at, "empty": not days}).encode(), None)
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(len(ack)))
-            self.end_headers(); self.wfile.write(ack)
-            schedule_archive()
+            try:
+                self.end_headers(); self.wfile.write(ack)
+            except OSError:
+                receipt("interrupted")
+            if wrote:
+                schedule_archive()
 
         def log_message(self, fmt, *args):
             sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
